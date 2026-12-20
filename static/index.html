@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monthly Ledger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<main id="auth" class="auth" hidden>
+  <h1>Monthly Ledger</h1>
+  <p class="muted">Set limits per category, log what you spend, see what is left.</p>
+  <div class="tabs" role="tablist">
+    <button type="button" id="tab-login" class="on">Log in</button>
+    <button type="button" id="tab-register">Create account</button>
+  </div>
+  <form id="auth-form" class="stack">
+    <label>Username<input id="a-user" autocomplete="username" required></label>
+    <label>Password<input id="a-pass" type="password" autocomplete="current-password" minlength="6" required></label>
+    <button class="btn primary" id="a-submit">Log in</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="top">
+    <div class="brand">Monthly Ledger</div>
+    <div class="who"><span id="who"></span><button class="link" id="logout">Log out</button></div>
+  </header>
+
+  <nav class="months">
+    <button class="icon" id="prev" aria-label="Previous month">&#8249;</button>
+    <h2 id="period"></h2>
+    <button class="icon" id="next" aria-label="Next month">&#8250;</button>
+  </nav>
+
+  <div id="alert" class="banner" hidden></div>
+
+  <section class="summary">
+    <div><span class="k">Spent</span><b id="s-spent"></b></div>
+    <div><span class="k">Limits</span><b id="s-budget"></b></div>
+    <div><span class="k" id="s-left-k">Left</span><b id="s-left"></b></div>
+  </section>
+
+  <section class="panel">
+    <h3>Add expense</h3>
+    <form id="exp-form" class="grid">
+      <label>Amount<input id="e-amount" type="number" inputmode="decimal" step="0.01" min="0.01" required></label>
+      <label>Date<input id="e-date" type="date" required></label>
+      <label>Category<select id="e-cat" required></select></label>
+      <label>Description
+        <input id="e-desc" maxlength="200" placeholder="What was it for?">
+      </label>
+      <label class="wide">Reuse a past description
+        <select id="e-pick"><option value="">Choose…</option></select>
+      </label>
+      <button class="btn primary wide">Add expense</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h3>Categories</h3>
+    <ul id="cats" class="cats"></ul>
+    <form id="cat-form" class="grid add-cat">
+      <label>New category<input id="c-name" maxlength="40" placeholder="e.g. Groceries" required></label>
+      <label>Monthly limit<input id="c-limit" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0 = no limit"></label>
+      <button class="btn wide">Add to all of <span id="c-year"></span></button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="row-between">
+      <h3>Expenses</h3>
+      <div class="export">
+        <button class="btn small" id="x-month">Export month</button>
+        <button class="btn small" id="x-year">Export year</button>
+      </div>
+    </div>
+    <div id="filters" class="filters"></div>
+    <ul id="exps" class="exps"></ul>
+  </section>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form" class="stack">
+    <h3 id="dlg-title"></h3>
+    <label>Monthly limit<input id="d-limit" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+    <label class="check"><input type="checkbox" id="d-all"> Apply to all 12 months of <span id="d-year"></span></label>
+    <div class="row-between">
+      <button value="cancel" class="btn" formnovalidate>Cancel</button>
+      <button value="ok" class="btn primary">Save limit</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>

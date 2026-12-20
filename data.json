@@ -1,0 +1,43 @@
+{
+  "users": {
+    "pratik": {
+      "password_hash": "scrypt:32768:8:1$uv18QteBq3L6tgRG$53c3ec9b77827ffddb5171ac931805c9d87254bed385141ed4bd5467dd424bca74b5484d3c719f38b47bbfc6a2f68124d99f992028abf865f9c1839bfc9dd93d",
+      "years": {
+        "2026": {
+          "categories": [
+            {
+              "id": "4b8aadab46",
+              "name": "Groceries",
+              "thresholds": {
+                "1": 3000.0,
+                "2": 3000.0,
+                "3": 3000.0,
+                "4": 3000.0,
+                "5": 3000.0,
+                "6": 3000.0,
+                "7": 3000.0,
+                "8": 3000.0,
+                "9": 3000.0,
+                "10": 3000.0,
+                "11": 3000.0,
+                "12": 3000.0
+              }
+            }
+          ]
+        }
+      },
+      "expenses": [
+        {
+          "id": "d2634dea2b",
+          "date": "2026-12-20",
+          "year": 2026,
+          "month": 12,
+          "category_id": "4b8aadab46",
+          "category_name": "Groceries",
+          "amount": 159.0,
+          "description": "idli - bf"
+        }
+      ]
+    }
+  }
+}
