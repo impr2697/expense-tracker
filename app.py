@@ -16,10 +16,28 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(BASE, "data.json")
 KEY_FILE = os.path.join(BASE, ".secret_key")
 NEAR_LIMIT = 0.8  # warn when 80% of a category's limit is used
+REGISTRATION_OPEN = os.environ.get("REGISTRATION_OPEN", "true").lower() != "false"
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+REDIS_KEY = "ledger"
 lock = threading.RLock()
+
+# Storage: Upstash Redis when its env vars exist (Vercel), otherwise data.json (local).
+_url = os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ.get("KV_REST_API_URL")
+_tok = os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ.get("KV_REST_API_TOKEN")
+redis = None
+if _url and _tok:
+    from upstash_redis import Redis
+    redis = Redis(url=_url, token=_tok)
+elif ON_VERCEL:
+    raise RuntimeError("Add an Upstash Redis database to this Vercel project (see README).")
 
 
 def _secret_key():
+    env = os.environ.get("SECRET_KEY")
+    if env:
+        return env
+    if ON_VERCEL:
+        raise RuntimeError("Set the SECRET_KEY environment variable (see README).")
     if not os.path.exists(KEY_FILE):
         with open(KEY_FILE, "w") as f:
             f.write(secrets.token_hex(32))
@@ -27,11 +45,12 @@ def _secret_key():
         return f.read().strip()
 
 
-app = Flask(__name__, static_folder="static", static_url_path="")
+app = Flask(__name__, static_folder="public", static_url_path="")
 app.secret_key = _secret_key()
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=ON_VERCEL,
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
 
@@ -48,6 +67,11 @@ def _err(e):
 
 # ---------- storage ----------
 def load():
+    if redis:
+        raw = redis.get(REDIS_KEY)
+        if not raw:
+            return {"users": {}}
+        return json.loads(raw) if isinstance(raw, (str, bytes)) else raw
     if not os.path.exists(DATA_FILE):
         return {"users": {}}
     with open(DATA_FILE, encoding="utf-8") as f:
@@ -55,6 +79,9 @@ def load():
 
 
 def save(db):
+    if redis:
+        redis.set(REDIS_KEY, json.dumps(db, ensure_ascii=False))
+        return
     tmp = DATA_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(db, f, indent=2, ensure_ascii=False)
@@ -157,6 +184,8 @@ def month_view(user, year, month):
 # ---------- auth ----------
 @app.post("/api/register")
 def register():
+    if not REGISTRATION_OPEN:
+        raise Err("Registration is closed.", 403)
     d = request.get_json(silent=True) or {}
     name, pw = str(d.get("username", "")).strip().lower(), str(d.get("password", ""))
     if not (3 <= len(name) <= 32) or not name.replace("_", "").replace(".", "").isalnum():
@@ -310,4 +339,4 @@ def index():
 
 if __name__ == "__main__":
     # host 0.0.0.0 lets your phone reach it on the same Wi-Fi: http://<computer-ip>:5000
-    app.run(host="0.0.0.0", port=8000, debug=False)
+    app.run(host="0.0.0.0", port=5000, debug=False)
