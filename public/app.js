@@ -12,7 +12,7 @@ async function api(path, {method = "GET", body} = {}) {
     headers: {"Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined});
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && !path.startsWith("/api/login")) showAuth();
-  if (!r.ok) throw new Error(d.error || "Something went wrong.");
+  if (!r.ok) throw new Error(d.error || `Server returned ${r.status}. Open /api/health to see the cause.`);
   return d;
 }
 let toastT;

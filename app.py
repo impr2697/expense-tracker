@@ -9,7 +9,10 @@ import uuid
 from datetime import datetime, timedelta
 from functools import wraps
 
-from flask import Flask, Response, jsonify, request, session
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from flask import Flask, Response, g, jsonify, request, session
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -18,18 +21,33 @@ KEY_FILE = os.path.join(BASE, ".secret_key")
 NEAR_LIMIT = 0.8  # warn when 80% of a category's limit is used
 REGISTRATION_OPEN = os.environ.get("REGISTRATION_OPEN", "true").lower() != "false"
 ON_VERCEL = bool(os.environ.get("VERCEL"))
-REDIS_KEY = "ledger"
 lock = threading.RLock()
 
-# Storage: Upstash Redis when its env vars exist (Vercel), otherwise data.json (local).
-_url = os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ.get("KV_REST_API_URL")
-_tok = os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ.get("KV_REST_API_TOKEN")
-redis = None
-if _url and _tok:
-    from upstash_redis import Redis
-    redis = Redis(url=_url, token=_tok)
+CONFIG_ERRORS = []
+
+
+def _clean_url(url):
+    """Drop provider-specific query params that libpq rejects (supa, pgbouncer)."""
+    p = urlsplit(url)
+    q = [(k, v) for k, v in parse_qsl(p.query) if k not in ("supa", "pgbouncer")]
+    return urlunsplit(p._replace(query=urlencode(q)))
+
+
+DB_URL = None
+for _n in ("DATABASE_URL", "POSTGRES_URL", "POSTGRES_URL_NON_POOLING", "POSTGRES_PRISMA_URL"):
+    if os.environ.get(_n):
+        DB_URL = _clean_url(os.environ[_n])
+        break
+
+psycopg = Jsonb = None
+if DB_URL:
+    try:
+        import psycopg
+        from psycopg.types.json import Jsonb
+    except Exception as exc:
+        CONFIG_ERRORS.append(f"Could not load the Postgres driver: {type(exc).__name__}: {exc}")
 elif ON_VERCEL:
-    raise RuntimeError("Add an Upstash Redis database to this Vercel project (see README).")
+    CONFIG_ERRORS.append("DATABASE_URL environment variable is missing. Add your Postgres connection string, then redeploy.")
 
 
 def _secret_key():
@@ -37,7 +55,8 @@ def _secret_key():
     if env:
         return env
     if ON_VERCEL:
-        raise RuntimeError("Set the SECRET_KEY environment variable (see README).")
+        CONFIG_ERRORS.append("SECRET_KEY environment variable is missing. Add it, then redeploy.")
+        return secrets.token_hex(32)
     if not os.path.exists(KEY_FILE):
         with open(KEY_FILE, "w") as f:
             f.write(secrets.token_hex(32))
@@ -65,13 +84,72 @@ def _err(e):
     return jsonify(error=e.msg), e.code
 
 
+@app.errorhandler(Exception)
+def _any(e):
+    if isinstance(e, HTTPException):
+        return jsonify(error=e.description), e.code
+    app.logger.exception(e)
+    return jsonify(error=f"Server error: {type(e).__name__}: {e}"), 500
+
+
+@app.before_request
+def _guard():
+    if CONFIG_ERRORS and request.path.startswith("/api/") and request.path != "/api/health":
+        raise Err("Setup problem: " + " ".join(CONFIG_ERRORS), 500)
+
+
+@app.get("/api/health")
+def health():
+    problems = list(CONFIG_ERRORS)
+    if psycopg and DB_URL and not problems:
+        try:
+            _conn().execute("SELECT 1")
+        except Exception as exc:
+            problems.append(f"Cannot reach Postgres: {type(exc).__name__}: {exc}")
+    return jsonify(ok=not problems, storage="postgres" if DB_URL else "file",
+                   vercel=ON_VERCEL, problems=problems), (500 if problems else 200)
+
+
 # ---------- storage ----------
-def load():
-    if redis:
-        raw = redis.get(REDIS_KEY)
-        if not raw:
-            return {"users": {}}
-        return json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+_ready = False
+
+
+def _conn():
+    """One connection per request, committed when the request ends."""
+    if "db" not in g:
+        g.db = psycopg.connect(DB_URL, connect_timeout=10)
+    return g.db
+
+
+def _init(conn):
+    global _ready
+    if _ready:
+        return
+    conn.execute("CREATE TABLE IF NOT EXISTS ledger (id INT PRIMARY KEY, data JSONB NOT NULL)")
+    conn.execute("INSERT INTO ledger (id, data) VALUES (1, %s) ON CONFLICT (id) DO NOTHING",
+                 (Jsonb({"users": {}}),))
+    conn.commit()
+    _ready = True
+
+
+@app.teardown_request
+def _close_db(exc):
+    conn = g.pop("db", None)
+    if conn is None:
+        return
+    try:
+        conn.rollback() if exc else conn.commit()
+    finally:
+        conn.close()
+
+
+def load(write=False):
+    """write=True locks the row until the request ends, so two writes can't overwrite each other."""
+    if psycopg and DB_URL:
+        conn = _conn()
+        _init(conn)
+        row = conn.execute("SELECT data FROM ledger WHERE id = 1" + (" FOR UPDATE" if write else "")).fetchone()
+        return row[0]
     if not os.path.exists(DATA_FILE):
         return {"users": {}}
     with open(DATA_FILE, encoding="utf-8") as f:
@@ -79,8 +157,8 @@ def load():
 
 
 def save(db):
-    if redis:
-        redis.set(REDIS_KEY, json.dumps(db, ensure_ascii=False))
+    if psycopg and DB_URL:
+        _conn().execute("UPDATE ledger SET data = %s WHERE id = 1", (Jsonb(db),))
         return
     tmp = DATA_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -92,7 +170,7 @@ def authed(fn):
     @wraps(fn)
     def wrapper(*a, **k):
         with lock:
-            db = load()
+            db = load(write=request.method != "GET")
             user = db["users"].get(session.get("user", ""))
             if not user:
                 raise Err("Please log in.", 401)
@@ -193,7 +271,7 @@ def register():
     if len(pw) < 6:
         raise Err("Password must be at least 6 characters.")
     with lock:
-        db = load()
+        db = load(write=True)
         if name in db["users"]:
             raise Err("That username is taken.", 409)
         db["users"][name] = {"password_hash": generate_password_hash(pw), "years": {}, "expenses": []}
